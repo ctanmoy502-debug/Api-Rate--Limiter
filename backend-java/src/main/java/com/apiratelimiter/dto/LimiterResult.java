@@ -11,7 +11,7 @@ public class LimiterResult {
   private int cost;
   private Integer remaining;
   private Integer capacity;
-  private Integer refillRate;
+  private Double refillRate;
   private int retryAfterSec;
   private boolean degraded;
   private String error;
@@ -19,7 +19,7 @@ public class LimiterResult {
   public static LimiterResult degradedFallback(RequestRule rule, String errorMessage) {
     LimiterResult result = new LimiterResult();
     result.allowed = false;
-    result.algorithm = rule.algorithm();
+    result.algorithm = RateLimitAlgorithm.TOKEN_BUCKET;
     result.cost = rule.cost();
     result.remaining = null;
     result.capacity = null;
@@ -86,11 +86,11 @@ public class LimiterResult {
     this.capacity = capacity;
   }
 
-  public Integer getRefillRate() {
+  public Double getRefillRate() {
     return refillRate;
   }
 
-  public void setRefillRate(Integer refillRate) {
+  public void setRefillRate(Double refillRate) {
     this.refillRate = refillRate;
   }
 

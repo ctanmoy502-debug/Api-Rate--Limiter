@@ -4,12 +4,13 @@ Production-style API rate limiter with a Java backend and Java-served web UI.
 
 ## Features
 - JWT auth and API key support
-- Tier-based limits (`FREE`, `PRO`, `ENTERPRISE`)
-- Algorithm selection (`TOKEN_BUCKET`, `SLIDING_WINDOW`)
-- Redis-backed limiting (with memory fallback mode)
-- Cost-based endpoint limiting and custom per-endpoint rules
-- Circuit breaker fallback for limiter backend failures
-- Whitelist/Blacklist management (admin)
+- Token Bucket algorithm only (`TOKEN_BUCKET`)
+- Tier-based limits (`FREE`, `PRO`, `ENTERPRISE`, `UNLIMITED`)
+- Optional tier expiry with automatic downgrade to `FREE`
+- Distributed Redis-backed limiting using atomic Lua operations
+- Lock-free in-memory fallback when Redis is unavailable
+- Cost-based endpoint limiting (`/api/data` cost=1, `/api/heavy-data` cost=5)
+- Async and batched analytics writes for throughput
 - User/Admin analytics dashboard
 
 ## Tech Stack
@@ -111,6 +112,11 @@ PORT=5001
 CORS_ORIGIN=http://localhost:5001
 OPEN_BROWSER_ON_STARTUP=true
 STARTUP_PAGE=/dashboard
+ANALYTICS_BATCH_SIZE=250
+ANALYTICS_FLUSH_INTERVAL_MS=500
+REDIS_POOL_MAX_ACTIVE=64
+REDIS_POOL_MAX_IDLE=32
+REDIS_POOL_MIN_IDLE=8
 ```
 
 Browser auto-open controls:
@@ -130,19 +136,12 @@ Browser auto-open controls:
 - `GET /api/heavy-data`
 - `GET /api/analytics`
 - `GET /api/analytics/summary`
-- `PUT /api/settings/algorithm`
-- `PUT /api/settings/rules`
-- `DELETE /api/settings/rules`
-- `GET /api/limiter-status`
 
 ### Admin APIs
 - `GET /admin/users`
 - `GET /admin/analytics`
 - `GET /admin/analytics/summary`
 - `PUT /admin/upgrade/:id`
-- `PUT /admin/users/:id/algorithm`
-- `PUT /admin/users/:id/whitelist`
-- `PUT /admin/users/:id/blacklist`
 
 ### Health
 - `GET /health`
@@ -153,4 +152,20 @@ Browser auto-open controls:
 cd backend-java
 mvn -q test
 mvn -q -DskipTests package
+```
+
+## Benchmarking
+
+Load test and profiling assets are available in:
+
+- `backend-java/benchmarks/README.md`
+- `backend-java/benchmarks/k6/token-bucket-benchmark.js`
+- `backend-java/benchmarks/results/RESULT_TEMPLATE.md`
+- `backend-java/benchmarks/profiling/PROFILING_GUIDE.md`
+
+Quick start:
+
+```powershell
+cd backend-java/benchmarks
+.\run-k6.ps1 -JwtToken "<YOUR_JWT>" -Profile highperf -Endpoint "/api/data"
 ```

@@ -1,124 +1,151 @@
 package com.apiratelimiter.service;
 
 import com.apiratelimiter.config.AppProperties;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ZSetOperations.TypedTuple;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
 @Service
 public class RedisMemoryStore {
 
+  private static final String TOKEN_BUCKET_SCRIPT = """
+      local capacity = tonumber(ARGV[1])
+      local refill_per_sec = tonumber(ARGV[2])
+      local cost = tonumber(ARGV[3])
+      local now_ms = tonumber(ARGV[4])
+      local ttl_sec = tonumber(ARGV[5])
+
+      local bucket = redis.call('HMGET', KEYS[1], 'tokens', 'last_refill')
+      local tokens = tonumber(bucket[1])
+      local last_refill = tonumber(bucket[2])
+
+      if tokens == nil then
+        tokens = capacity
+      end
+      if last_refill == nil then
+        last_refill = now_ms
+      end
+
+      if now_ms > last_refill then
+        local elapsed_ms = now_ms - last_refill
+        local refill = (elapsed_ms / 1000.0) * refill_per_sec
+        tokens = math.min(capacity, tokens + refill)
+        last_refill = now_ms
+      end
+
+      local allowed = 0
+      if tokens >= cost then
+        tokens = tokens - cost
+        allowed = 1
+      end
+
+      redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'last_refill', tostring(last_refill))
+      redis.call('EXPIRE', KEYS[1], ttl_sec)
+
+      local retry_after = 0
+      if allowed == 0 then
+        local deficit = cost - tokens
+        if deficit < 0 then
+          deficit = 0
+        end
+        if refill_per_sec > 0 then
+          retry_after = math.ceil(deficit / refill_per_sec)
+        else
+          retry_after = 1
+        end
+      end
+
+      return { tostring(allowed), tostring(tokens), tostring(retry_after) }
+      """;
+
   private final boolean memoryMode;
   private final StringRedisTemplate redisTemplate;
-  private final ObjectMapper objectMapper;
+  private final RedisScript<List> consumeScript;
+  private final Map<String, AtomicReference<BucketSnapshot>> memoryBuckets = new ConcurrentHashMap<>();
 
-  private final Map<String, BucketState> memoryBuckets = new ConcurrentHashMap<>();
-  private final Map<String, List<WindowEntry>> memoryWindows = new ConcurrentHashMap<>();
-  private final Object memoryWindowLock = new Object();
-
-  public RedisMemoryStore(
-      AppProperties appProperties,
-      StringRedisTemplate redisTemplate,
-      ObjectMapper objectMapper
-  ) {
+  public RedisMemoryStore(AppProperties appProperties, StringRedisTemplate redisTemplate) {
     this.memoryMode = appProperties.useInMemoryRedisMock();
     this.redisTemplate = redisTemplate;
-    this.objectMapper = objectMapper;
+    DefaultRedisScript<List> script = new DefaultRedisScript<>();
+    script.setResultType(List.class);
+    script.setScriptText(TOKEN_BUCKET_SCRIPT);
+    this.consumeScript = script;
   }
 
-  public BucketState getBucket(String key) {
+  public TokenConsumeResult consumeTokenBucket(
+      String key,
+      int capacity,
+      double refillRatePerSecond,
+      int cost,
+      long nowMs,
+      long ttlSeconds
+  ) {
     if (memoryMode) {
-      return memoryBuckets.get(key);
+      return consumeTokenBucketLocal(key, capacity, refillRatePerSecond, cost, nowMs);
     }
-    String raw = redisTemplate.opsForValue().get(key);
-    if (raw == null) {
-      return null;
+
+    List<?> raw = redisTemplate.execute(
+        consumeScript,
+        List.of(key),
+        String.valueOf(capacity),
+        String.valueOf(refillRatePerSecond),
+        String.valueOf(cost),
+        String.valueOf(nowMs),
+        String.valueOf(ttlSeconds)
+    );
+    if (raw == null || raw.size() < 3) {
+      throw new IllegalStateException("Invalid token bucket script response");
     }
-    try {
-      return objectMapper.readValue(raw, BucketState.class);
-    } catch (JsonProcessingException ex) {
-      throw new IllegalStateException("Failed to parse bucket state", ex);
-    }
+
+    boolean allowed = parseInt(raw.get(0)) == 1;
+    double tokens = parseDouble(raw.get(1));
+    int retryAfterSec = parseInt(raw.get(2));
+    return new TokenConsumeResult(allowed, tokens, retryAfterSec);
   }
 
-  public void setBucket(String key, BucketState state) {
-    if (memoryMode) {
-      memoryBuckets.put(key, state);
-      return;
-    }
-    try {
-      redisTemplate.opsForValue().set(key, objectMapper.writeValueAsString(state));
-    } catch (JsonProcessingException ex) {
-      throw new IllegalStateException("Failed to serialize bucket state", ex);
-    }
-  }
+  public TokenConsumeResult consumeTokenBucketLocal(
+      String key,
+      int capacity,
+      double refillRatePerSecond,
+      int cost,
+      long nowMs
+  ) {
+    AtomicReference<BucketSnapshot> state = memoryBuckets.computeIfAbsent(
+        key,
+        _key -> new AtomicReference<>(new BucketSnapshot(capacity, nowMs))
+    );
 
-  public void removeWindowByScore(String key, long minInclusive, long maxInclusive) {
-    if (memoryMode) {
-      synchronized (memoryWindowLock) {
-        List<WindowEntry> list = memoryWindows.computeIfAbsent(key, _key -> new ArrayList<>());
-        list.removeIf(item -> item.score() >= minInclusive && item.score() <= maxInclusive);
+    while (true) {
+      BucketSnapshot current = state.get();
+      double tokens = Math.min(capacity, current.tokens());
+      long lastRefill = current.lastRefillMs();
+
+      if (nowMs > lastRefill) {
+        double refill = ((nowMs - lastRefill) / 1000D) * refillRatePerSecond;
+        tokens = Math.min(capacity, tokens + refill);
+        lastRefill = nowMs;
       }
-      return;
-    }
-    redisTemplate.opsForZSet().removeRangeByScore(key, minInclusive, maxInclusive);
-  }
 
-  public long windowCount(String key) {
-    if (memoryMode) {
-      synchronized (memoryWindowLock) {
-        return memoryWindows.getOrDefault(key, List.of()).size();
+      boolean allowed = tokens >= cost;
+      if (allowed) {
+        tokens -= cost;
       }
-    }
-    Long count = redisTemplate.opsForZSet().zCard(key);
-    return count == null ? 0L : count;
-  }
 
-  public void addWindowEntries(String key, List<WindowEntry> entries) {
-    if (entries.isEmpty()) {
-      return;
-    }
-    if (memoryMode) {
-      synchronized (memoryWindowLock) {
-        List<WindowEntry> list = memoryWindows.computeIfAbsent(key, _key -> new ArrayList<>());
-        list.addAll(entries);
-        list.sort(Comparator.comparingLong(WindowEntry::score));
+      BucketSnapshot next = new BucketSnapshot(tokens, lastRefill);
+      if (!state.compareAndSet(current, next)) {
+        continue;
       }
-      return;
-    }
-    Set<TypedTuple<String>> tuples = new LinkedHashSet<>();
-    for (WindowEntry entry : entries) {
-      tuples.add(new DefaultTypedTuple<>(entry.value(), (double) entry.score()));
-    }
-    redisTemplate.opsForZSet().add(key, tuples);
-  }
 
-  public WindowEntry getOldestWindowEntry(String key) {
-    if (memoryMode) {
-      synchronized (memoryWindowLock) {
-        List<WindowEntry> list = memoryWindows.getOrDefault(key, List.of());
-        return list.isEmpty() ? null : list.get(0);
-      }
+      int retryAfterSec = allowed ? 0 : computeRetryAfterSec(cost, tokens, refillRatePerSecond);
+      return new TokenConsumeResult(allowed, tokens, retryAfterSec);
     }
-    Set<TypedTuple<String>> oldestSet = redisTemplate.opsForZSet().rangeWithScores(key, 0, 0);
-    if (oldestSet == null || oldestSet.isEmpty()) {
-      return null;
-    }
-    TypedTuple<String> tuple = oldestSet.iterator().next();
-    double score = tuple.getScore() == null ? 0 : tuple.getScore();
-    return new WindowEntry((long) score, tuple.getValue());
   }
 
   public boolean isRedisHealthy() {
@@ -135,5 +162,27 @@ public class RedisMemoryStore {
 
   public boolean isMemoryMode() {
     return memoryMode;
+  }
+
+  private int computeRetryAfterSec(int cost, double tokens, double refillRatePerSecond) {
+    if (refillRatePerSecond <= 0D) {
+      return 1;
+    }
+    double deficit = Math.max(cost - tokens, 0D);
+    return Math.max((int) Math.ceil(deficit / refillRatePerSecond), 1);
+  }
+
+  private int parseInt(Object value) {
+    return (int) Math.floor(Double.parseDouble(String.valueOf(value)));
+  }
+
+  private double parseDouble(Object value) {
+    return Double.parseDouble(String.valueOf(value));
+  }
+
+  private record BucketSnapshot(double tokens, long lastRefillMs) {
+  }
+
+  public record TokenConsumeResult(boolean allowed, double tokens, int retryAfterSec) {
   }
 }

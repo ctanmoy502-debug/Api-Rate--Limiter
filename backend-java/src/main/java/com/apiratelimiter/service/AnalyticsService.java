@@ -1,13 +1,21 @@
 package com.apiratelimiter.service;
 
+import com.apiratelimiter.config.AppProperties;
 import com.apiratelimiter.model.AnalyticsEvent;
 import com.apiratelimiter.repo.AnalyticsRepository;
+import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -15,14 +23,38 @@ public class AnalyticsService {
 
   private final AnalyticsRepository analyticsRepository;
   private final MongoTemplate mongoTemplate;
+  private final Queue<AnalyticsEvent> pendingEvents = new ConcurrentLinkedQueue<>();
+  private final AtomicBoolean flushRunning = new AtomicBoolean(false);
+  private final ExecutorService flushExecutor = Executors.newSingleThreadExecutor(task -> {
+    Thread worker = new Thread(task, "analytics-batch-writer");
+    worker.setDaemon(true);
+    return worker;
+  });
+  private final int batchSize;
 
-  public AnalyticsService(AnalyticsRepository analyticsRepository, MongoTemplate mongoTemplate) {
+  public AnalyticsService(
+      AnalyticsRepository analyticsRepository,
+      MongoTemplate mongoTemplate,
+      AppProperties appProperties
+  ) {
     this.analyticsRepository = analyticsRepository;
     this.mongoTemplate = mongoTemplate;
+    this.batchSize = Math.max(appProperties.getAnalyticsBatchSize(), 25);
   }
 
   public void save(AnalyticsEvent event) {
-    analyticsRepository.save(event);
+    if (event == null) {
+      return;
+    }
+    pendingEvents.offer(event);
+    if (pendingEvents.size() >= batchSize) {
+      requestFlush();
+    }
+  }
+
+  @Scheduled(fixedDelayString = "${app.analytics-flush-interval-ms:500}")
+  public void scheduledFlush() {
+    requestFlush();
   }
 
   public List<AnalyticsEvent> recentForUser(String userId) {
@@ -70,6 +102,44 @@ public class AnalyticsService {
     response.put("avgLatencyMs", round2(doubleNumber(summary.get("avgLatencyMs"))));
     response.put("impactedUsers", uniqueUsers.size());
     return response;
+  }
+
+  @PreDestroy
+  public void flushBeforeShutdown() {
+    flushNow(Integer.MAX_VALUE);
+    flushExecutor.shutdown();
+  }
+
+  private void requestFlush() {
+    if (!flushRunning.compareAndSet(false, true)) {
+      return;
+    }
+    flushExecutor.execute(() -> {
+      try {
+        flushNow(batchSize * 4);
+      } finally {
+        flushRunning.set(false);
+      }
+    });
+  }
+
+  private void flushNow(int maxItems) {
+    int drained = 0;
+    while (drained < maxItems) {
+      List<AnalyticsEvent> batch = new ArrayList<>(batchSize);
+      while (batch.size() < batchSize) {
+        AnalyticsEvent next = pendingEvents.poll();
+        if (next == null) {
+          break;
+        }
+        batch.add(next);
+      }
+      if (batch.isEmpty()) {
+        break;
+      }
+      analyticsRepository.saveAll(batch);
+      drained += batch.size();
+    }
   }
 
   private Document aggregateSummary(Document match) {

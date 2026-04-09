@@ -28,39 +28,27 @@ function renderUsers(users) {
 
   emptyState.classList.add("hidden");
   users.forEach((user) => {
+    const tierExpiresAt = user.tierExpiresAt
+      ? new Date(user.tierExpiresAt).toLocaleString()
+      : "Never";
+
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${user.email || "-"}</td>
       <td>${user.role || "-"}</td>
       <td>${user.tier || "-"}</td>
-      <td>${user.rateLimitAlgorithm || "TOKEN_BUCKET"}</td>
+      <td>${tierExpiresAt}</td>
       <td>
         <div class="form-grid">
           <select class="tier-select" data-user-id="${user._id}">
             <option value="FREE" ${user.tier === "FREE" ? "selected" : ""}>FREE</option>
             <option value="PRO" ${user.tier === "PRO" ? "selected" : ""}>PRO</option>
             <option value="ENTERPRISE" ${user.tier === "ENTERPRISE" ? "selected" : ""}>ENTERPRISE</option>
+            <option value="UNLIMITED" ${user.tier === "UNLIMITED" ? "selected" : ""}>UNLIMITED</option>
           </select>
-          <select class="algo-select" data-user-id="${user._id}">
-            <option value="TOKEN_BUCKET" ${user.rateLimitAlgorithm === "TOKEN_BUCKET" ? "selected" : ""}>TOKEN_BUCKET</option>
-            <option value="SLIDING_WINDOW" ${user.rateLimitAlgorithm === "SLIDING_WINDOW" ? "selected" : ""}>SLIDING_WINDOW</option>
-          </select>
+          <input id="expiry-${user._id}" type="number" min="1" placeholder="Hours (optional)" />
+          <button type="button" class="btn btn-outline tier-apply" data-user-id="${user._id}">Apply</button>
         </div>
-      </td>
-      <td>
-        <div class="form-grid">
-          <input id="ip-${user._id}" placeholder="IP (e.g. ::1)" />
-          <div class="actions">
-            <button type="button" class="btn btn-outline ip-action" data-user-id="${user._id}" data-field="whitelist" data-action="add">+Whitelist</button>
-            <button type="button" class="btn btn-outline ip-action" data-user-id="${user._id}" data-field="blacklist" data-action="add">+Blacklist</button>
-            <button type="button" class="btn btn-outline ip-action" data-user-id="${user._id}" data-field="whitelist" data-action="remove">-Whitelist</button>
-            <button type="button" class="btn btn-outline ip-action" data-user-id="${user._id}" data-field="blacklist" data-action="remove">-Blacklist</button>
-          </div>
-        </div>
-      </td>
-      <td>
-        <div class="muted">W: ${(user.whitelist || []).join(", ") || "-"}</div>
-        <div class="muted">B: ${(user.blacklist || []).join(", ") || "-"}</div>
       </td>
     `;
     tbody.appendChild(tr);
@@ -85,7 +73,7 @@ function renderAnalytics(analytics) {
       `<span>${new Date(entry.timestamp).toLocaleString()}</span>` +
       `<strong>${entry.method || "-"}</strong>` +
       `<code>${entry.endpoint || "-"}</code>` +
-      `<span>(${entry.algorithm || "N/A"}, cost ${entry.cost || 1})</span>`;
+      `<span>(${entry.algorithm || "TOKEN_BUCKET"}, cost ${entry.cost || 1})</span>`;
     list.appendChild(li);
   });
 }
@@ -115,11 +103,21 @@ async function loadAdminData() {
   }
 }
 
-async function updateTier(userId, tier) {
+async function updateTier(userId) {
   try {
+    const tierSelect = document.querySelector(`.tier-select[data-user-id="${userId}"]`);
+    const expiryInput = document.getElementById(`expiry-${userId}`);
+
+    const tier = tierSelect?.value;
+    const durationHours = Number(expiryInput?.value || 0);
+    const body = { tier };
+    if (Number.isFinite(durationHours) && durationHours > 0) {
+      body.durationHours = durationHours;
+    }
+
     await apiRequest(`/admin/upgrade/${userId}`, {
       method: "PUT",
-      body: { tier }
+      body
     });
     await loadAdminData();
   } catch (error) {
@@ -127,58 +125,11 @@ async function updateTier(userId, tier) {
   }
 }
 
-async function updateAlgorithm(userId, algorithm) {
-  try {
-    await apiRequest(`/admin/users/${userId}/algorithm`, {
-      method: "PUT",
-      body: { algorithm }
-    });
-    await loadAdminData();
-  } catch (error) {
-    setAdminError(getApiErrorMessage(error, "Failed to update algorithm."));
-  }
-}
-
-async function updateIpPolicy(userId, field, action) {
-  const ipInput = document.getElementById(`ip-${userId}`);
-  const ip = ipInput?.value?.trim();
-  if (!ip) {
-    setAdminError("Enter an IP before updating whitelist/blacklist.");
-    return;
-  }
-
-  try {
-    await apiRequest(`/admin/users/${userId}/${field}`, {
-      method: "PUT",
-      body: { ip, action }
-    });
-    await loadAdminData();
-  } catch (error) {
-    setAdminError(getApiErrorMessage(error, `Failed to update ${field}.`));
-  }
-}
-
 function attachUserActionHandlers() {
-  document.querySelectorAll(".tier-select").forEach((select) => {
-    select.addEventListener("change", async (event) => {
-      const userId = event.target.dataset.userId;
-      await updateTier(userId, event.target.value);
-    });
-  });
-
-  document.querySelectorAll(".algo-select").forEach((select) => {
-    select.addEventListener("change", async (event) => {
-      const userId = event.target.dataset.userId;
-      await updateAlgorithm(userId, event.target.value);
-    });
-  });
-
-  document.querySelectorAll(".ip-action").forEach((button) => {
+  document.querySelectorAll(".tier-apply").forEach((button) => {
     button.addEventListener("click", async (event) => {
       const userId = event.target.dataset.userId;
-      const field = event.target.dataset.field;
-      const action = event.target.dataset.action;
-      await updateIpPolicy(userId, field, action);
+      await updateTier(userId);
     });
   });
 }

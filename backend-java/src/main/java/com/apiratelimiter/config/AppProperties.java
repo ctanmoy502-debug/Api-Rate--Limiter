@@ -13,6 +13,8 @@ public class AppProperties {
   private String redisUrl;
   private boolean openBrowserOnStartup = true;
   private String startupPage = "/dashboard";
+  private int analyticsBatchSize = 250;
+  private long analyticsFlushIntervalMs = 500;
 
   public String getJwtSecret() {
     return jwtSecret;
@@ -52,6 +54,22 @@ public class AppProperties {
 
   public void setStartupPage(String startupPage) {
     this.startupPage = startupPage;
+  }
+
+  public int getAnalyticsBatchSize() {
+    return analyticsBatchSize;
+  }
+
+  public void setAnalyticsBatchSize(int analyticsBatchSize) {
+    this.analyticsBatchSize = analyticsBatchSize;
+  }
+
+  public long getAnalyticsFlushIntervalMs() {
+    return analyticsFlushIntervalMs;
+  }
+
+  public void setAnalyticsFlushIntervalMs(long analyticsFlushIntervalMs) {
+    this.analyticsFlushIntervalMs = analyticsFlushIntervalMs;
   }
 
   public List<String> getCorsOriginList() {

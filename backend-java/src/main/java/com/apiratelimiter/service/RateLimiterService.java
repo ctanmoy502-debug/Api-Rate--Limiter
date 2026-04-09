@@ -5,9 +5,8 @@ import com.apiratelimiter.dto.RateLimitDecision;
 import com.apiratelimiter.dto.RequestRule;
 import com.apiratelimiter.exception.ApiException;
 import com.apiratelimiter.model.AnalyticsEvent;
-import com.apiratelimiter.model.RateLimitAlgorithm;
+import com.apiratelimiter.model.Tier;
 import com.apiratelimiter.model.User;
-import com.apiratelimiter.util.IpAddressUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.Map;
@@ -19,55 +18,30 @@ import org.springframework.stereotype.Service;
 public class RateLimiterService {
 
   private final RulesEngineService rulesEngineService;
-  private final SlidingWindowService slidingWindowService;
   private final TokenBucketService tokenBucketService;
-  private final CircuitBreakerService circuitBreakerService;
   private final AnalyticsService analyticsService;
-  private final IpAddressUtil ipAddressUtil;
 
   public RateLimiterService(
       RulesEngineService rulesEngineService,
-      SlidingWindowService slidingWindowService,
       TokenBucketService tokenBucketService,
-      CircuitBreakerService circuitBreakerService,
-      AnalyticsService analyticsService,
-      IpAddressUtil ipAddressUtil
+      AnalyticsService analyticsService
   ) {
     this.rulesEngineService = rulesEngineService;
-    this.slidingWindowService = slidingWindowService;
     this.tokenBucketService = tokenBucketService;
-    this.circuitBreakerService = circuitBreakerService;
     this.analyticsService = analyticsService;
-    this.ipAddressUtil = ipAddressUtil;
   }
 
   public RateLimitDecision evaluate(HttpServletRequest request, User user) {
     long start = System.currentTimeMillis();
     try {
-      String ip = ipAddressUtil.resolveClientIp(request);
-
-      if (user.getBlacklist() != null && user.getBlacklist().contains(ip)) {
-        throw new ApiException(HttpStatus.FORBIDDEN, "IP Blacklisted");
-      }
-
-      if (user.getWhitelist() != null && !user.getWhitelist().isEmpty() && !user.getWhitelist().contains(ip)) {
-        throw new ApiException(HttpStatus.FORBIDDEN, "IP Not Whitelisted");
-      }
-
       String endpoint = request.getRequestURI();
-      RequestRule rule = rulesEngineService.resolveRequestRule(user, endpoint, request.getMethod());
+      RequestRule rule = rulesEngineService.resolveRequestRule(endpoint, request.getMethod());
+      Tier effectiveTier = rulesEngineService.resolveEffectiveTier(user);
 
-      LimiterResult limiterResult = circuitBreakerService.execute(
-          () -> {
-            if (rule.algorithm() == RateLimitAlgorithm.SLIDING_WINDOW) {
-              return slidingWindowService.evaluate(user.getId(), user.getTier(), rule.windowLimit(), rule.windowMs(), rule.cost());
-            }
-            return tokenBucketService.evaluate(user.getId(), user.getTier(), rule.cost());
-          },
-          ex -> LimiterResult.degradedFallback(
-              rule,
-              ex != null ? ex.getMessage() : "Limiter backend unavailable"
-          )
+      LimiterResult limiterResult = tokenBucketService.evaluate(
+          user.getId(),
+          effectiveTier,
+          rule.cost()
       );
 
       HttpHeaders headers = buildHeaders(limiterResult);
@@ -78,26 +52,21 @@ public class RateLimiterService {
           headers.add("X-RateLimit-Reset", String.valueOf(resetAt));
         }
 
-        String blockedReason = limiterResult.isDegraded()
-            ? "CIRCUIT_BREAKER_OPEN"
-            : "RATE_LIMIT_EXCEEDED";
-
         analyticsService.save(newAnalyticsEvent(
             user.getId(),
             request,
             limiterResult,
             rule.cost(),
             false,
-            blockedReason,
-            ip,
+            limiterResult.isDegraded() ? "RATE_LIMIT_EXCEEDED_LOCAL_FALLBACK" : "RATE_LIMIT_EXCEEDED",
             System.currentTimeMillis() - start
         ));
 
         return RateLimitDecision.blocked(
             limiterResult,
             headers,
-            limiterResult.isDegraded() ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.TOO_MANY_REQUESTS,
-            limiterResult.isDegraded() ? "Rate limiting temporarily unavailable" : "Rate limit exceeded"
+            HttpStatus.TOO_MANY_REQUESTS,
+            "Rate limit exceeded"
         );
       }
 
@@ -107,8 +76,7 @@ public class RateLimiterService {
           limiterResult,
           rule.cost(),
           true,
-          limiterResult.isDegraded() ? "CIRCUIT_BREAKER_FALLBACK" : "ALLOWED",
-          ip,
+          limiterResult.isDegraded() ? "ALLOWED_LOCAL_FALLBACK" : "ALLOWED",
           System.currentTimeMillis() - start
       ));
 
@@ -126,11 +94,14 @@ public class RateLimiterService {
   private HttpHeaders buildHeaders(LimiterResult limiterResult) {
     HttpHeaders headers = new HttpHeaders();
     headers.add("X-RateLimit-Algorithm", limiterResult.getAlgorithm().name());
-    if (limiterResult.getCapacity() != null) {
+    if (limiterResult.isDegraded()) {
+      headers.add("X-RateLimit-Degraded", "true");
+    }
+    if (limiterResult.getCapacity() != null && limiterResult.getCapacity() != Integer.MAX_VALUE) {
       headers.add("X-RateLimit-Limit", String.valueOf(limiterResult.getCapacity()));
       headers.add("X-RateLimit-Capacity", String.valueOf(limiterResult.getCapacity()));
     }
-    if (limiterResult.getRemaining() != null) {
+    if (limiterResult.getRemaining() != null && limiterResult.getRemaining() != Integer.MAX_VALUE) {
       headers.add("X-RateLimit-Remaining", String.valueOf(limiterResult.getRemaining()));
     }
     return headers;
@@ -143,7 +114,6 @@ public class RateLimiterService {
       int cost,
       boolean allowed,
       String reason,
-      String ip,
       long latencyMs
   ) {
     AnalyticsEvent event = new AnalyticsEvent();
@@ -154,7 +124,7 @@ public class RateLimiterService {
     event.setCost(cost);
     event.setAllowed(allowed);
     event.setReason(reason);
-    event.setIp(ip);
+    event.setIp(request.getRemoteAddr() == null ? "" : request.getRemoteAddr());
     event.setUserAgent(request.getHeader("User-Agent") == null ? "" : request.getHeader("User-Agent"));
     event.setLatencyMs(latencyMs);
     event.setExpiresAt(Instant.now().plusSeconds(30L * 24 * 60 * 60));

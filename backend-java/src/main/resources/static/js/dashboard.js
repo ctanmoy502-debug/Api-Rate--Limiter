@@ -27,10 +27,9 @@ function applyUserInfo(user, apiKey) {
   document.getElementById("emailStat").textContent = user?.email || "N/A";
   document.getElementById("roleStat").textContent = user?.role || "N/A";
   document.getElementById("tierStat").textContent = user?.tier || "N/A";
-  document.getElementById("algorithmStat").textContent =
-    user?.rateLimitAlgorithm || "TOKEN_BUCKET";
-  document.getElementById("algorithmSelect").value =
-    user?.rateLimitAlgorithm || "TOKEN_BUCKET";
+  document.getElementById("tierExpiryStat").textContent = user?.tierExpiresAt
+    ? new Date(user.tierExpiresAt).toLocaleString()
+    : "Never";
   document.getElementById("apiKeyCode").textContent = apiKey || "Unavailable";
 }
 
@@ -53,7 +52,7 @@ function renderAnalytics(logs) {
       `<span>${date}</span>` +
       `<strong>${item.method || "GET"}</strong>` +
       `<code>${item.endpoint || "-"}</code>` +
-      `<span>(${item.algorithm || "N/A"}, cost ${item.cost || 1}, ${item.allowed ? "allowed" : "blocked"})</span>`;
+      `<span>(${item.algorithm || "TOKEN_BUCKET"}, cost ${item.cost || 1}, ${item.allowed ? "allowed" : "blocked"})</span>`;
     list.appendChild(li);
   });
 }
@@ -86,21 +85,6 @@ async function loadSummary() {
       blockedRequests: 0,
       avgLatencyMs: 0
     });
-  }
-}
-
-async function loadLimiterStatus() {
-  const element = document.getElementById("limiterStatus");
-  try {
-    const response = await apiRequest("/api/limiter-status");
-    const status = response.data?.circuitBreaker || null;
-    if (!status) {
-      element.textContent = "Circuit Breaker: Unknown";
-      return;
-    }
-    element.textContent = `Circuit Breaker: ${status.state} | Failures: ${status.failureCount}`;
-  } catch {
-    element.textContent = "Circuit Breaker: Unavailable";
   }
 }
 
@@ -151,7 +135,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
 
-  await Promise.all([loadAnalytics(), loadSummary(), loadLimiterStatus()]);
+  await Promise.all([loadAnalytics(), loadSummary()]);
 
   document.getElementById("callProtectedBtn").addEventListener("click", async () => {
     await callProtected(
@@ -171,39 +155,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("refreshAnalyticsBtn").addEventListener("click", loadAnalytics);
   document.getElementById("refreshSummaryBtn").addEventListener("click", loadSummary);
-  document.getElementById("refreshCircuitBtn").addEventListener("click", loadLimiterStatus);
-
-  document.getElementById("algorithmSelect").addEventListener("change", async (event) => {
-    try {
-      await apiRequest("/api/settings/algorithm", {
-        method: "PUT",
-        body: { algorithm: event.target.value }
-      });
-      await refreshUserAndNav();
-      setDashboardMessage(`Algorithm switched to ${event.target.value}`);
-    } catch (error) {
-      setDashboardMessage(getApiErrorMessage(error, "Failed to update algorithm."), true);
-    }
-  });
-
-  document.getElementById("saveRuleBtn").addEventListener("click", async () => {
-    const endpoint = document.getElementById("ruleEndpointInput").value;
-    const cost = Number(document.getElementById("ruleCostInput").value);
-    try {
-      await apiRequest("/api/settings/rules", {
-        method: "PUT",
-        body: {
-          endpoint,
-          method: "GET",
-          cost
-        }
-      });
-      await refreshUserAndNav();
-      setDashboardMessage(`Rule updated: GET ${endpoint}, cost=${cost}`);
-    } catch (error) {
-      setDashboardMessage(getApiErrorMessage(error, "Failed to save rule."), true);
-    }
-  });
 
   document.getElementById("rotateApiKeyBtn").addEventListener("click", async () => {
     try {

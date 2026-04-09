@@ -14,13 +14,8 @@ public class UserViewMapper {
     map.put("email", user.getEmail());
     map.put("role", user.getRole() != null ? user.getRole().name() : null);
     map.put("tier", user.getTier() != null ? user.getTier().name() : null);
-    map.put(
-        "rateLimitAlgorithm",
-        user.getRateLimitAlgorithm() != null ? user.getRateLimitAlgorithm().name() : null
-    );
-    map.put("customRules", user.getCustomRules());
-    map.put("whitelist", user.getWhitelist());
-    map.put("blacklist", user.getBlacklist());
+    map.put("tierExpiresAt", user.getTierExpiresAt());
+    map.put("rateLimitAlgorithm", "TOKEN_BUCKET");
     return map;
   }
 
@@ -30,8 +25,7 @@ public class UserViewMapper {
     map.put("email", user.getEmail());
     map.put("role", user.getRole() != null ? user.getRole().name() : null);
     map.put("tier", user.getTier() != null ? user.getTier().name() : null);
-    map.put("whitelist", user.getWhitelist());
-    map.put("blacklist", user.getBlacklist());
+    map.put("tierExpiresAt", user.getTierExpiresAt());
     return map;
   }
 }

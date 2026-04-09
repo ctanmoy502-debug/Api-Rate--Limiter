@@ -8,6 +8,13 @@ spring:
       uri: ${MONGO_URI:mongodb://127.0.0.1:27017/api-rate-limiter}
     redis:
       url: ${SPRING_REDIS_URL:redis://127.0.0.1:6379}
+      lettuce:
+        pool:
+          enabled: true
+          max-active: ${REDIS_POOL_MAX_ACTIVE:64}
+          max-idle: ${REDIS_POOL_MAX_IDLE:32}
+          min-idle: ${REDIS_POOL_MIN_IDLE:8}
+          max-wait: ${REDIS_POOL_MAX_WAIT:2000ms}
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -18,3 +25,5 @@ app:
   redis-url: ${REDIS_URL:redis://127.0.0.1:6379}
   open-browser-on-startup: ${OPEN_BROWSER_ON_STARTUP:true}
   startup-page: ${STARTUP_PAGE:/dashboard}
+  analytics-batch-size: ${ANALYTICS_BATCH_SIZE:250}
+  analytics-flush-interval-ms: ${ANALYTICS_FLUSH_INTERVAL_MS:500}

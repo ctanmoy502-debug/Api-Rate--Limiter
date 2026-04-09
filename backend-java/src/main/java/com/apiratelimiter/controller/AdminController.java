@@ -1,8 +1,6 @@
 package com.apiratelimiter.controller;
 
-import com.apiratelimiter.dto.AuthUserContext;
 import com.apiratelimiter.exception.ApiException;
-import com.apiratelimiter.model.RateLimitAlgorithm;
 import com.apiratelimiter.model.Role;
 import com.apiratelimiter.model.Tier;
 import com.apiratelimiter.model.User;
@@ -12,13 +10,13 @@ import com.apiratelimiter.service.AuthService;
 import com.apiratelimiter.util.AnalyticsViewMapper;
 import com.apiratelimiter.util.UserViewMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
-import org.apache.commons.validator.routines.InetAddressValidator;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,7 +32,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminController {
 
   private static final Pattern OBJECT_ID_REGEX = Pattern.compile("^[a-fA-F0-9]{24}$");
-  private static final InetAddressValidator IP_VALIDATOR = InetAddressValidator.getInstance();
 
   private final AuthService authService;
   private final UserRepository userRepository;
@@ -60,13 +57,9 @@ public class AdminController {
   public ResponseEntity<?> users(HttpServletRequest request) {
     try {
       requireAdmin(request);
-      List<User> users = userRepository.findAll();
+      List<User> users = new ArrayList<>(userRepository.findAll());
       users.sort((a, b) -> String.valueOf(a.getEmail()).compareToIgnoreCase(String.valueOf(b.getEmail())));
-      List<Map<String, Object>> response = new ArrayList<>();
-      for (User user : users) {
-        response.add(userViewMapper.toPublicUser(user));
-      }
-      return ResponseEntity.ok(response);
+      return ResponseEntity.ok(users.stream().map(userViewMapper::toPublicUser).toList());
     } catch (ApiException ex) {
       throw ex;
     } catch (Exception ex) {
@@ -84,9 +77,7 @@ public class AdminController {
   ) {
     try {
       requireAdmin(request);
-      return ResponseEntity.ok(
-          analyticsViewMapper.toMapList(analyticsService.recentForAdmin(userId))
-      );
+      return ResponseEntity.ok(analyticsViewMapper.toMapList(analyticsService.recentForAdmin(userId)));
     } catch (ApiException ex) {
       throw ex;
     } catch (Exception ex) {
@@ -125,11 +116,7 @@ public class AdminController {
       @RequestBody Map<String, Object> body
   ) {
     try {
-      AuthUserContext context = authService.authenticate(request);
-      User requester = authService.findUserOrThrow(context.userId());
-      if (requester.getRole() != Role.ADMIN) {
-        throw new ApiException(HttpStatus.FORBIDDEN, "Access denied: admins only");
-      }
+      requireAdmin(request);
 
       String tierValue = String.valueOf(body.getOrDefault("tier", "")).trim().toUpperCase(Locale.ROOT);
       Tier tier;
@@ -139,9 +126,32 @@ public class AdminController {
         throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid tier value");
       }
 
+      Integer durationHours = parsePositiveInt(body.get("durationHours"));
+      String expiresAtInput = String.valueOf(body.getOrDefault("expiresAt", "")).trim();
+      if (durationHours != null && !expiresAtInput.isBlank()) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Use either durationHours or expiresAt");
+      }
+
+      Instant tierExpiresAt = null;
+      if (tier != Tier.FREE && tier != Tier.UNLIMITED) {
+        if (durationHours != null) {
+          if (durationHours > 24 * 365) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "durationHours is too large");
+          }
+          tierExpiresAt = Instant.now().plus(Duration.ofHours(durationHours));
+        } else if (!expiresAtInput.isBlank()) {
+          try {
+            tierExpiresAt = Instant.parse(expiresAtInput);
+          } catch (Exception ex) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "expiresAt must be ISO-8601 UTC format");
+          }
+        }
+      }
+
       User user = userRepository.findById(userId)
           .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "User not found"));
       user.setTier(tier);
+      user.setTierExpiresAt(tierExpiresAt);
       user = userRepository.save(user);
       return ResponseEntity.ok(userViewMapper.toAdminUpgradeUser(user));
     } catch (ApiException ex) {
@@ -154,81 +164,9 @@ public class AdminController {
     }
   }
 
-  @PutMapping("/users/{id}/algorithm")
-  public ResponseEntity<?> updateAlgorithm(
-      HttpServletRequest request,
-      @PathVariable("id") String userId,
-      @RequestBody Map<String, Object> body
-  ) {
-    try {
-      requireAdmin(request);
-      String algorithmValue = String.valueOf(body.getOrDefault("algorithm", ""))
-          .trim()
-          .toUpperCase(Locale.ROOT);
-      RateLimitAlgorithm algorithm;
-      try {
-        algorithm = RateLimitAlgorithm.valueOf(algorithmValue);
-      } catch (Exception ex) {
-        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid algorithm");
-      }
-
-      User user = userRepository.findById(userId)
-          .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "User not found"));
-      user.setRateLimitAlgorithm(algorithm);
-      user = userRepository.save(user);
-      return ResponseEntity.ok(userViewMapper.toPublicUser(user));
-    } catch (ApiException ex) {
-      throw ex;
-    } catch (Exception ex) {
-      throw new ApiException(
-          HttpStatus.INTERNAL_SERVER_ERROR,
-          Map.of("msg", "Failed to update algorithm", "error", ex.getMessage())
-      );
-    }
-  }
-
-  @PutMapping("/users/{id}/whitelist")
-  public ResponseEntity<?> whitelist(
-      HttpServletRequest request,
-      @PathVariable("id") String userId,
-      @RequestBody Map<String, Object> body
-  ) {
-    try {
-      requireAdmin(request);
-      return ResponseEntity.ok(updateIpPolicy(userId, body, "whitelist"));
-    } catch (ApiException ex) {
-      throw ex;
-    } catch (Exception ex) {
-      throw new ApiException(
-          HttpStatus.INTERNAL_SERVER_ERROR,
-          Map.of("msg", "Failed to update whitelist", "error", ex.getMessage())
-      );
-    }
-  }
-
-  @PutMapping("/users/{id}/blacklist")
-  public ResponseEntity<?> blacklist(
-      HttpServletRequest request,
-      @PathVariable("id") String userId,
-      @RequestBody Map<String, Object> body
-  ) {
-    try {
-      requireAdmin(request);
-      return ResponseEntity.ok(updateIpPolicy(userId, body, "blacklist"));
-    } catch (ApiException ex) {
-      throw ex;
-    } catch (Exception ex) {
-      throw new ApiException(
-          HttpStatus.INTERNAL_SERVER_ERROR,
-          Map.of("msg", "Failed to update blacklist", "error", ex.getMessage())
-      );
-    }
-  }
-
   private User requireAdmin(HttpServletRequest request) {
     try {
-      AuthUserContext context = authService.authenticate(request);
-      User requester = authService.findUserOrThrow(context.userId());
+      User requester = authService.findUserOrThrow(authService.authenticate(request).userId());
       if (requester.getRole() != Role.ADMIN) {
         throw new ApiException(HttpStatus.FORBIDDEN, "Access denied: Admins only");
       }
@@ -243,42 +181,15 @@ public class AdminController {
     }
   }
 
-  private Map<String, Object> updateIpPolicy(String userId, Map<String, Object> body, String field) {
-    String ip = String.valueOf(body.getOrDefault("ip", "")).trim();
-    String action = String.valueOf(body.getOrDefault("action", "")).trim();
-
-    if (ip.isBlank() || (!"add".equals(action) && !"remove".equals(action))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Provide valid ip and action(add/remove)");
+  private Integer parsePositiveInt(Object value) {
+    if (value == null || String.valueOf(value).isBlank()) {
+      return null;
     }
-
-    if (!IP_VALIDATOR.isValid(ip)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid IP format. Use IPv4 or IPv6.");
+    try {
+      int parsed = (int) Math.floor(Double.parseDouble(String.valueOf(value)));
+      return parsed > 0 ? parsed : null;
+    } catch (Exception ex) {
+      return null;
     }
-
-    User user = userRepository.findById(userId)
-        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "User not found"));
-
-    if ("whitelist".equals(field)) {
-      List<String> whitelist = user.getWhitelist() == null ? new ArrayList<>() : user.getWhitelist();
-      if ("add".equals(action) && !whitelist.contains(ip)) {
-        whitelist.add(ip);
-      }
-      if ("remove".equals(action)) {
-        whitelist.remove(ip);
-      }
-      user.setWhitelist(whitelist);
-    } else {
-      List<String> blacklist = user.getBlacklist() == null ? new ArrayList<>() : user.getBlacklist();
-      if ("add".equals(action) && !blacklist.contains(ip)) {
-        blacklist.add(ip);
-      }
-      if ("remove".equals(action)) {
-        blacklist.remove(ip);
-      }
-      user.setBlacklist(blacklist);
-    }
-
-    user = userRepository.save(user);
-    return userViewMapper.toPublicUser(user);
   }
 }

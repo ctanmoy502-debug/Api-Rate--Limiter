@@ -3,67 +3,80 @@ package com.apiratelimiter.service;
 import com.apiratelimiter.dto.LimiterResult;
 import com.apiratelimiter.model.RateLimitAlgorithm;
 import com.apiratelimiter.model.Tier;
-import java.util.Map;
 import org.springframework.stereotype.Service;
 
 @Service
 public class TokenBucketService {
 
-  private static final Map<Tier, TokenLimits> LIMITS = Map.of(
-      Tier.FREE, new TokenLimits(10, 1),
-      Tier.PRO, new TokenLimits(50, 5),
-      Tier.ENTERPRISE, new TokenLimits(200, 20)
-  );
-
   private final RedisMemoryStore store;
+  private final TierConfigService tierConfigService;
 
-  public TokenBucketService(RedisMemoryStore store) {
+  public TokenBucketService(RedisMemoryStore store, TierConfigService tierConfigService) {
     this.store = store;
+    this.tierConfigService = tierConfigService;
   }
 
   public LimiterResult evaluate(String userId, Tier tier, int cost) {
     int safeCost = Math.max(cost, 1);
-    String key = "bucket:" + userId;
-    long now = System.currentTimeMillis();
-
-    TokenLimits tierLimits = LIMITS.getOrDefault(tier == null ? Tier.FREE : tier, LIMITS.get(Tier.FREE));
-    BucketState bucket = store.getBucket(key);
-    if (bucket == null) {
-      bucket = new BucketState(tierLimits.capacity(), now);
-    }
-
-    long elapsedSeconds = Math.floorDiv(now - bucket.getLastRefill(), 1000L);
-    if (elapsedSeconds > 0) {
-      int refill = (int) (elapsedSeconds * tierLimits.refillRate());
-      bucket.setTokens(Math.min(tierLimits.capacity(), bucket.getTokens() + refill));
-      bucket.setLastRefill(bucket.getLastRefill() + elapsedSeconds * 1000L);
-      if (bucket.getTokens() >= tierLimits.capacity()) {
-        bucket.setLastRefill(now);
-      }
-    }
-
-    boolean allowed = bucket.getTokens() >= safeCost;
-    if (allowed) {
-      bucket.setTokens(bucket.getTokens() - safeCost);
-    }
-    store.setBucket(key, bucket);
-
-    int tokenDeficit = Math.max(safeCost - bucket.getTokens(), 0);
-    int retryAfterSec = allowed
-        ? 0
-        : (int) Math.ceil((double) tokenDeficit / Math.max(tierLimits.refillRate(), 1));
+    TierRateConfig tierConfig = tierConfigService.resolve(tier);
 
     LimiterResult result = new LimiterResult();
-    result.setAllowed(allowed);
     result.setAlgorithm(RateLimitAlgorithm.TOKEN_BUCKET);
     result.setCost(safeCost);
-    result.setRemaining((int) Math.floor(bucket.getTokens()));
-    result.setCapacity(tierLimits.capacity());
-    result.setRefillRate(tierLimits.refillRate());
-    result.setRetryAfterSec(retryAfterSec);
+
+    if (tierConfig.unlimited()) {
+      result.setAllowed(true);
+      result.setRemaining(Integer.MAX_VALUE);
+      result.setCapacity(Integer.MAX_VALUE);
+      result.setRefillRate(null);
+      result.setRetryAfterSec(0);
+      return result;
+    }
+
+    String key = "rate_limit:" + userId;
+    long now = System.currentTimeMillis();
+    long ttlSeconds = calculateTtlSeconds(tierConfig.capacity(), tierConfig.refillRatePerSecond());
+
+    RedisMemoryStore.TokenConsumeResult consumeResult;
+    boolean degraded = false;
+    String degradedReason = null;
+
+    try {
+      consumeResult = store.consumeTokenBucket(
+          key,
+          tierConfig.capacity(),
+          tierConfig.refillRatePerSecond(),
+          safeCost,
+          now,
+          ttlSeconds
+      );
+    } catch (Exception ex) {
+      consumeResult = store.consumeTokenBucketLocal(
+          key,
+          tierConfig.capacity(),
+          tierConfig.refillRatePerSecond(),
+          safeCost,
+          now
+      );
+      degraded = true;
+      degradedReason = "Redis unavailable, switched to local fallback";
+    }
+
+    result.setAllowed(consumeResult.allowed());
+    result.setRemaining(Math.max((int) Math.floor(consumeResult.tokens()), 0));
+    result.setCapacity(tierConfig.capacity());
+    result.setRefillRate(tierConfig.refillRatePerSecond());
+    result.setRetryAfterSec(consumeResult.retryAfterSec());
+    result.setDegraded(degraded);
+    result.setError(degradedReason);
     return result;
   }
 
-  private record TokenLimits(int capacity, int refillRate) {
+  private long calculateTtlSeconds(int capacity, double refillRatePerSecond) {
+    if (refillRatePerSecond <= 0D) {
+      return 3600L;
+    }
+    long secondsToFill = (long) Math.ceil(capacity / refillRatePerSecond);
+    return Math.max(secondsToFill * 2L, 3600L);
   }
 }
