@@ -4,7 +4,7 @@
 
 - Date: 2026-04-10
 - Environment: Local Docker Compose (`backend` + `mongo` + `redis`) on Windows 11 host
-- Commit: pending sign-off commit (dirty tree before this pass)
+- Commit: `e5ca8d2`
 - Tool: `k6`
 - Target endpoint: `/api/data`
 - Auth type: JWT bearer token from `/auth/login`
