@@ -1,0 +1,72 @@
+<svg width="1200" height="320" viewBox="0 0 1200 320" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">API Rate Limiter Service</title>
+  <desc id="desc">Animated gradient banner for API Rate Limiter Service.</desc>
+
+  <defs>
+    <linearGradient id="bgGradient" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9">
+        <animate attributeName="stop-color" values="#0EA5E9;#14B8A6;#4F46E5;#0EA5E9" dur="12s" repeatCount="indefinite" />
+      </stop>
+      <stop offset="100%" stop-color="#14B8A6">
+        <animate attributeName="stop-color" values="#14B8A6;#4F46E5;#0891B2;#14B8A6" dur="12s" repeatCount="indefinite" />
+      </stop>
+    </linearGradient>
+
+    <radialGradient id="orbA" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 0) rotate(90) scale(180 180)">
+      <stop stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="orbB" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 0) rotate(90) scale(140 140)">
+      <stop stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+
+    <filter id="softBlur" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="12" />
+    </filter>
+
+    <linearGradient id="lineGradient" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="320" rx="26" fill="url(#bgGradient)" />
+
+  <g filter="url(#softBlur)">
+    <circle cx="170" cy="80" r="160" fill="url(#orbA)">
+      <animateTransform attributeName="transform" type="translate" values="0 0; 30 -10; 0 0" dur="8s" repeatCount="indefinite" />
+    </circle>
+    <circle cx="980" cy="250" r="150" fill="url(#orbA)">
+      <animateTransform attributeName="transform" type="translate" values="0 0; -26 -12; 0 0" dur="10s" repeatCount="indefinite" />
+    </circle>
+    <circle cx="760" cy="70" r="120" fill="url(#orbB)">
+      <animateTransform attributeName="transform" type="translate" values="0 0; -18 16; 0 0" dur="9s" repeatCount="indefinite" />
+    </circle>
+  </g>
+
+  <g opacity="0.55">
+    <path d="M0 228 C180 176, 310 264, 470 222 C620 182, 730 262, 890 226 C1010 198, 1110 242, 1200 218"
+      stroke="url(#lineGradient)" stroke-width="3" fill="none" stroke-linecap="round">
+      <animate attributeName="d"
+        values="M0 228 C180 176, 310 264, 470 222 C620 182, 730 262, 890 226 C1010 198, 1110 242, 1200 218;
+                M0 220 C180 190, 310 248, 470 214 C620 198, 730 246, 890 214 C1010 186, 1110 254, 1200 224;
+                M0 228 C180 176, 310 264, 470 222 C620 182, 730 262, 890 226 C1010 198, 1110 242, 1200 218"
+        dur="9s" repeatCount="indefinite" />
+    </path>
+  </g>
+
+  <g fill="#FFFFFF">
+    <text x="72" y="130" font-family="Segoe UI, Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="0.6">
+      API Rate Limiter Service
+    </text>
+    <text x="72" y="178" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="500" opacity="0.92">
+      Java + Spring Boot + Redis + MongoDB
+    </text>
+    <text x="72" y="215" font-family="Segoe UI, Arial, sans-serif" font-size="17" opacity="0.85">
+      Smooth token-bucket throttling, analytics, and production-ready deployment paths
+    </text>
+  </g>
+</svg>

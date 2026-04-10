@@ -2,7 +2,6 @@ package com.apiratelimiter.service;
 
 import com.apiratelimiter.dto.AuthUserContext;
 import com.apiratelimiter.exception.ApiException;
-import com.apiratelimiter.model.Role;
 import com.apiratelimiter.model.User;
 import com.apiratelimiter.repo.ApiKeyRepository;
 import com.apiratelimiter.repo.UserRepository;
@@ -60,15 +59,5 @@ public class AuthService {
   public User findUserOrThrow(String userId) {
     return userRepository.findById(userId)
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "User not found"));
-  }
-
-  public User requireAdmin(HttpServletRequest request) {
-    AuthUserContext context = authenticate(request);
-    User requester = userRepository.findById(context.userId())
-        .orElseThrow(() -> new ApiException(HttpStatus.FORBIDDEN, "Access denied: Admins only"));
-    if (requester.getRole() != Role.ADMIN) {
-      throw new ApiException(HttpStatus.FORBIDDEN, "Access denied: Admins only");
-    }
-    return requester;
   }
 }

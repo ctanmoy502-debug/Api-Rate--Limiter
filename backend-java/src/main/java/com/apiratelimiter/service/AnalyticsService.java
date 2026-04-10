@@ -61,13 +61,6 @@ public class AnalyticsService {
     return analyticsRepository.findTop20ByUserIdOrderByTimestampDesc(userId);
   }
 
-  public List<AnalyticsEvent> recentForAdmin(String userId) {
-    if (userId == null || userId.isBlank()) {
-      return analyticsRepository.findTop100ByOrderByTimestampDesc();
-    }
-    return analyticsRepository.findTop100ByUserIdOrderByTimestampDesc(userId);
-  }
-
   public Map<String, Object> userSummary(String userId) {
     Document match = new Document("userId", userId);
     Document summary = aggregateSummary(match);
@@ -80,27 +73,6 @@ public class AnalyticsService {
     response.put("avgLatencyMs", round2(doubleNumber(summary.get("avgLatencyMs"))));
     response.put("totalCost", number(summary.get("totalCost")));
     response.put("topEndpoint", topEndpoint);
-    return response;
-  }
-
-  public Map<String, Object> adminSummary(String userId) {
-    Document match = new Document();
-    if (userId != null && !userId.isBlank()) {
-      match.append("userId", userId);
-    }
-
-    Document summary = aggregateAdminSummary(match);
-    List<String> uniqueUsers = mongoTemplate
-        .getCollection("analytics")
-        .distinct("userId", match, String.class)
-        .into(new ArrayList<>());
-
-    Map<String, Object> response = new LinkedHashMap<>();
-    response.put("totalRequests", number(summary.get("totalRequests")));
-    response.put("allowedRequests", number(summary.get("allowedRequests")));
-    response.put("blockedRequests", number(summary.get("blockedRequests")));
-    response.put("avgLatencyMs", round2(doubleNumber(summary.get("avgLatencyMs"))));
-    response.put("impactedUsers", uniqueUsers.size());
     return response;
   }
 
@@ -154,23 +126,6 @@ public class AnalyticsService {
             .append("avgLatencyMs", new Document("$avg", "$latencyMs"))
             .append("totalCost", new Document("$sum",
                 new Document("$ifNull", List.of("$cost", 0)))))
-    );
-
-    return firstOrEmpty(
-        mongoTemplate.getCollection("analytics").aggregate(pipeline).into(new ArrayList<>())
-    );
-  }
-
-  private Document aggregateAdminSummary(Document match) {
-    List<Document> pipeline = List.of(
-        new Document("$match", match),
-        new Document("$group", new Document("_id", null)
-            .append("totalRequests", new Document("$sum", 1))
-            .append("allowedRequests", new Document("$sum",
-                new Document("$cond", List.of("$allowed", 1, 0))))
-            .append("blockedRequests", new Document("$sum",
-                new Document("$cond", List.of("$allowed", 0, 1))))
-            .append("avgLatencyMs", new Document("$avg", "$latencyMs")))
     );
 
     return firstOrEmpty(

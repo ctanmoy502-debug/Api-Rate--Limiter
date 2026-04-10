@@ -25,9 +25,4 @@ public class WebPageController {
   public String dashboardPage() {
     return "dashboard";
   }
-
-  @GetMapping("/admin")
-  public String adminPage() {
-    return "admin";
-  }
 }

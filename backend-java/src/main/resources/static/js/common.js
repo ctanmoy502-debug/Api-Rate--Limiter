@@ -127,13 +127,6 @@ function renderNavbar(user) {
   dashboardLink.textContent = "Dashboard";
   navLinks.appendChild(dashboardLink);
 
-  if (user?.role === "ADMIN") {
-    const adminLink = document.createElement("a");
-    adminLink.href = "/admin";
-    adminLink.textContent = "Admin";
-    navLinks.appendChild(adminLink);
-  }
-
   if (user) {
     const logoutButton = document.createElement("button");
     logoutButton.className = "btn btn-outline";
@@ -160,16 +153,11 @@ function renderNavbar(user) {
   navActions.appendChild(registerLink);
 }
 
-async function requireUser(options = {}) {
-  const { adminOnly = false } = options;
+async function requireUser() {
   const me = await fetchMe();
   renderNavbar(me.user);
   if (!me.user) {
     window.location.href = "/login";
-    return null;
-  }
-  if (adminOnly && me.user.role !== "ADMIN") {
-    window.location.href = "/dashboard";
     return null;
   }
   return me;
