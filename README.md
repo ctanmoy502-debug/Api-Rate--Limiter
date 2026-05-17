@@ -1,18 +1,15 @@
-<p align="center">
-  <img src="./assets/readme-banner.svg" alt="API Rate Limiter Service banner" width="100%" />
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Java-21-f97316?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21" />
-  <img src="https://img.shields.io/badge/Spring_Boot-3.3.5-22c55e?style=for-the-badge&logo=springboot&logoColor=white" alt="Spring Boot 3.3.5" />
-  <img src="https://img.shields.io/badge/Redis-7-e11d48?style=for-the-badge&logo=redis&logoColor=white" alt="Redis 7" />
-  <img src="https://img.shields.io/badge/MongoDB-7-10b981?style=for-the-badge&logo=mongodb&logoColor=white" alt="MongoDB 7" />
-</p>
-
 # API Rate Limiter Service (Java)
 
-A production-style rate limiting service built with Java and Spring Boot.  
-It supports JWT and API key auth, Redis-backed token buckets, graceful fallback mode, and a built-in dashboard.
+A production-style rate limiting service built with Java and Spring Boot.
+It supports JWT and API key auth, Redis-backed token buckets, graceful
+fallback mode, and a built-in dashboard.
+
+![API Rate Limiter Service banner](assets/readme-banner.svg)
+
+![Java 21](https://img.shields.io/badge/Java-21-f97316)
+![Spring Boot 3.3.5](https://img.shields.io/badge/Spring_Boot-3.3.5-22c55e)
+![Redis 7](https://img.shields.io/badge/Redis-7-e11d48)
+![MongoDB 7](https://img.shields.io/badge/MongoDB-7-10b981)
 
 ## Table of Contents
 
@@ -209,7 +206,7 @@ Algorithm: `TOKEN_BUCKET`
 Tier defaults (capacity refills continuously over one hour):
 
 | Tier | Capacity | Refill rate |
-|---|---:|---:|
+| --- | ---: | ---: |
 | `FREE` | 100 | 100/hour |
 | `PRO` | 1000 | 1000/hour |
 | `ENTERPRISE` | 10000 | 10000/hour |
@@ -218,7 +215,7 @@ Tier defaults (capacity refills continuously over one hour):
 Request cost defaults:
 
 | Endpoint | Cost |
-|---|---:|
+| --- | ---: |
 | `GET /api/data` | 1 |
 | `GET /api/heavy-data` | 5 |
 | other routes | 1 |
